@@ -2,6 +2,14 @@ import {newSession,totals,playerTotals,settlement,round} from './model.js';
 import {createSessionStorage} from './storage.js';
 const $=id=>document.getElementById(id), sessionStorage=createSessionStorage();
 let state=sessionStorage.load(),tab=state.closed?'settle':'play',pendingAction,toastTimer;
+const presetNames = [
+  'Keyur', 'Hemang', 'Aryan', 'Anand', 'Raghav', 'Riyan', 'Shishant',
+  'het', 'Sagar', 'Animesh', 'Chirag', 'Adwat', 'Aditya',
+];
+const playerDialog = $('player-dialog');
+const playerName = $('player-name');
+const playerOptions = $('player-options');
+let activePlayerOption;
 const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
 const number=n=>new Intl.NumberFormat('en-IN').format(n);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -33,10 +41,145 @@ function renderActivity(){const events=[...state.events].reverse();$('activity-c
 $('chip-value').addEventListener('input',preview);$('tokens').addEventListener('input',preview);
 $('settings-form').addEventListener('submit',e=>{e.preventDefault();if(state.events.length||state.closed)return;const rate=Number($('chip-value').value),tokens=Number($('tokens').value);if(!Number.isFinite(rate)||rate<.01||rate>1000000||!Number.isSafeInteger(tokens)||tokens<1||tokens>10000000)return;state.rate=round(rate);state.tokens=tokens;commit();toast('Table settings saved');});
 $('session-name').addEventListener('input',e=>{state.name=e.target.value.trim()||'Poker night';save();});
-function openPlayer(){$('player-form').reset();$('player-dialog').showModal();$('player-name').focus();}
+function findTablePlayer(name) {
+  return state.players.find(player => player.name.toLowerCase() === name.toLowerCase());
+}
+
+function updatePlayerAction() {
+  const atTable = Boolean(findTablePlayer(playerName.value.trim()));
+  const amount = money(round(state.rate * state.tokens));
+  $('first-buyin-label').hidden = atTable;
+  $('first-buyin-text').textContent = `Include first buy-in (${amount})`;
+  $('player-submit').textContent = atTable ? `Record ${amount} buy-in` : 'Add player';
+}
+
+function setActivePlayerOption(option) {
+  activePlayerOption?.setAttribute('aria-selected', 'false');
+  activePlayerOption = option;
+  if (option) {
+    option.setAttribute('aria-selected', 'true');
+    playerName.setAttribute('aria-activedescendant', option.id);
+  } else {
+    playerName.removeAttribute('aria-activedescendant');
+  }
+}
+
+function closePlayerOptions() {
+  playerOptions.hidden = true;
+  playerName.setAttribute('aria-expanded', 'false');
+  setActivePlayerOption(null);
+}
+
+function showPlayerOptions() {
+  const query = playerName.value.trim().toLowerCase();
+  const names = new Map(presetNames.map(name => [name.toLowerCase(), {name, atTable:false}]));
+  for (const player of state.players) {
+    names.set(player.name.toLowerCase(), {name:player.name, atTable:true});
+  }
+
+  closePlayerOptions();
+  const matches = [...names.values()].filter(({name}) => name.toLowerCase().includes(query));
+  playerOptions.replaceChildren(...matches.map(({name, atTable}, index) => {
+    const option = document.createElement('li');
+    option.id = `player-option-${index}`;
+    option.dataset.name = name;
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', 'false');
+    option.textContent = name;
+    if (atTable) {
+      const status = document.createElement('small');
+      status.textContent = 'At table';
+      option.append(status);
+    }
+    return option;
+  }));
+  if (matches.length) {
+    playerOptions.scrollTop = 0;
+    playerOptions.hidden = false;
+    playerName.setAttribute('aria-expanded', 'true');
+  }
+}
+
+function selectPlayerOption(option) {
+  playerName.value = option.dataset.name;
+  playerName.setCustomValidity('');
+  updatePlayerAction();
+  closePlayerOptions();
+}
+
+function openPlayer() {
+  $('player-form').reset();
+  playerName.setCustomValidity('');
+  updatePlayerAction();
+  playerDialog.showModal();
+}
+
 $('add-player').addEventListener('click',openPlayer);
-$('player-form').addEventListener('submit',e=>{e.preventDefault();if(state.closed)return;const name=$('player-name').value.trim();if(!name){$('player-name').setCustomValidity('Enter a player name.');$('player-name').reportValidity();return;}if(state.players.some(p=>p.name.toLowerCase()===name.toLowerCase())){toast('A player with that name is already at the table');return;}const id=crypto.randomUUID();state.players.push({id,name,final:null});if($('first-buyin').checked)buyin(id);$('player-dialog').close();commit();toast(`${name} joined the table`);});
-$('player-name').addEventListener('input',()=> $('player-name').setCustomValidity(''));
+$('player-form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (state.closed) return;
+  const name = playerName.value.trim();
+  if (!name) {
+    playerName.setCustomValidity('Enter a player name.');
+    playerName.reportValidity();
+    return;
+  }
+
+  const existing = findTablePlayer(name);
+  if (existing) {
+    buyin(existing.id);
+  } else {
+    const id = crypto.randomUUID();
+    state.players.push({id, name, final:null});
+    if ($('first-buyin').checked) buyin(id);
+  }
+  playerDialog.close();
+  commit();
+  toast(existing ? `Buy-in added for ${existing.name}` : `${name} joined the table`);
+});
+
+playerName.addEventListener('focus', showPlayerOptions);
+playerName.addEventListener('click', () => {
+  if (playerOptions.hidden) showPlayerOptions();
+});
+playerName.addEventListener('input', () => {
+  playerName.setCustomValidity('');
+  updatePlayerAction();
+  showPlayerOptions();
+});
+playerName.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (playerOptions.hidden) showPlayerOptions();
+    if (playerOptions.hidden) return;
+    e.preventDefault();
+    const options = [...playerOptions.children];
+    const current = options.indexOf(activePlayerOption);
+    const next = e.key === 'ArrowDown' ? Math.min(current + 1, options.length - 1)
+      : current === -1 ? options.length - 1 : Math.max(current - 1, 0);
+    setActivePlayerOption(options[next]);
+    options[next].scrollIntoView({block:'nearest'});
+  } else if (e.key === 'Enter' && activePlayerOption) {
+    e.preventDefault();
+    selectPlayerOption(activePlayerOption);
+  } else if (e.key === 'Escape' && !playerOptions.hidden) {
+    e.preventDefault();
+    closePlayerOptions();
+  } else if (e.key === 'Tab') {
+    closePlayerOptions();
+  }
+});
+playerOptions.addEventListener('mousedown', e => {
+  if (e.target.closest('[role="option"]')) e.preventDefault();
+});
+playerOptions.addEventListener('click', e => {
+  const option = e.target.closest('[role="option"]');
+  if (option) selectPlayerOption(option);
+});
+playerDialog.addEventListener('click', e => {
+  if (e.target !== playerName && !playerOptions.contains(e.target)) closePlayerOptions();
+});
+playerDialog.addEventListener('close', closePlayerOptions);
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>$(b.dataset.close).close()));
 $('confirm-action').addEventListener('click',()=>{$('confirm-dialog').close();pendingAction?.();pendingAction=null;});
 $('tab-play').addEventListener('click',()=>{tab='play';renderTable();});$('tab-settle').addEventListener('click',()=>{tab='settle';renderTable();});

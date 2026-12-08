@@ -1,5 +1,5 @@
 export const round = value => Math.round((value + Number.EPSILON) * 100) / 100;
-export const newSession = () => ({version:1,name:'Poker night',rate:1,tokens:1000,players:[],events:[],closed:false});
+export const newSession = () => ({version:1,name:'Poker night',rate:0.5,tokens:200,players:[],events:[],closed:false});
 export function totals(state) {
   return {pot:round(state.events.reduce((n,e)=>n+e.amount,0)),chips:state.events.reduce((n,e)=>n+e.chips,0),buyins:state.events.length};
 }

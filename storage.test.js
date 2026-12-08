@@ -27,7 +27,7 @@ test('refresh restores settings, players, buy-in log, final counts and settlemen
 
 test('previous version-one sessions keep working with the original storage key', () => {
   const localStorage = browserStorage();
-  const old = {...newSession(), name:'Existing table'};
+  const old = {...newSession(), name:'Existing table', rate:1, tokens:1000};
   localStorage.setItem('poker-ledger-v1', JSON.stringify(old));
   assert.equal(STORAGE_KEY, 'poker-ledger-v1');
   assert.deepEqual(createSessionStorage(() => localStorage).load(), old);
